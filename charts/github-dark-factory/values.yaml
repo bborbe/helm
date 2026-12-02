@@ -49,6 +49,12 @@ watcher:
   # Existing Secret (by name) holding key PEM_KEY (GitHub App private key).
   # The chart NEVER creates this secret — provision it out of band.
   existingSecret: github-dark-factory-watcher
+  # Run-once CronJob mode. When set, the chart renders common.cronwatcher (a
+  # CronJob + its own cursor PVC) instead of a StatefulSet + Service, so the
+  # watcher holds nothing between runs. The schedule mirrors POLL_INTERVAL and
+  # the image exits after one cycle (RUN_ONCE). Remove this key to fall back to
+  # the always-on StatefulSet.
+  schedule: "*/5"
   storage:
     size: 100Mi
     # PER-CLUSTER — storageClassName; empty => cluster default StorageClass.

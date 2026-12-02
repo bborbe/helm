@@ -64,6 +64,12 @@ watcher:
   # Sentry wiring watchers get today).
   existingSecret: github-update-go-agent
   logLevel: "2"
+  # Run-once CronJob mode. When set, the chart renders common.cronwatcher (a
+  # CronJob + its own cursor PVC) instead of a StatefulSet + Service, so the
+  # watcher holds nothing between runs. The schedule mirrors POLL_INTERVAL and
+  # the image exits after one cycle (RUN_ONCE). Remove this key to fall back to
+  # the always-on StatefulSet.
+  schedule: "*/10"
   storage:
     # Holds cursor.json only — the per-repo map of already-reported HEAD SHAs.
     # Losing it costs one redundant scan, never correctness: a corrupt file is

@@ -1,5 +1,9 @@
 {{- if .Values.watcher.enabled }}
+{{- if .Values.watcher.schedule }}
+{{ include "common.cronwatcher" (dict "root" $ "unit" .Values.watcher) }}
+{{- else }}
 {{ include "common.watcher" (dict "root" $ "unit" .Values.watcher) }}
+{{- end }}
 {{- if (.Values.watcher.kafkaUser | default dict).enabled }}
 {{ include "common.kafkauser" (dict "root" $ "unit" .Values.watcher) }}
 {{- end }}

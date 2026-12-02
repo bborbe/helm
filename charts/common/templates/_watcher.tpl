@@ -97,82 +97,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        - name: service
-          image: {{ include "common.image" (dict "root" $root "unit" $unit) | quote }}
-          imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" }}
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 65534
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
-          args:
-            - -v={{ $unit.logLevel | default "2" }}
-          env:
-            {{- range $k, $v := $unit.env }}
-            - name: {{ $k }}
-              value: {{ $v | quote }}
-            {{- end }}
-            {{- if $githubAuth }}
-            # GitHub App private key from an EXISTING secret (by name). The chart
-            # never creates this secret — provision it out of band. Skipped when
-            # githubAuth=false (non-GitHub watcher, e.g. go-version).
-            - name: PEM_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $existingSecret }}
-                  key: PEM_KEY
-            {{- end }}
-            {{- range $k, $v := $unit.secretEnv }}
-            # secretEnv: map of env var name -> key in the existing Secret,
-            # mounted as a secretKeyRef env var (e.g. WEBHOOK_SECRET).
-            - name: {{ $k }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $existingSecret }}
-                  key: {{ $v }}
-            {{- end }}
-          ports:
-            - containerPort: 9090
-              name: http
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: 9090
-              scheme: HTTP
-            initialDelaySeconds: 10
-            timeoutSeconds: 5
-            failureThreshold: 5
-            successThreshold: 1
-          readinessProbe:
-            httpGet:
-              path: /readiness
-              port: 9090
-              scheme: HTTP
-            initialDelaySeconds: 5
-            timeoutSeconds: 5
-          resources:
-            {{- with $unit.resources }}
-            {{- toYaml . | nindent 12 }}
-            {{- else }}
-            requests:
-              cpu: 20m
-              memory: 20Mi
-            limits:
-              cpu: 200m
-              memory: 100Mi
-            {{- end }}
-          volumeMounts:
-            - name: datadir
-              mountPath: /data
-            - name: tmp
-              mountPath: /tmp
-            {{- if $ku.enabled }}
-            {{- include "common.kafkaCertVolumeMounts" . | nindent 12 }}
-            {{- end }}
+        {{- include "common.watcherContainer" (dict "root" $root "unit" $unit "githubAuth" $githubAuth "existingSecret" $existingSecret "runOnce" false) | nindent 8 }}
       volumes:
         - name: tmp
           {{- with $unit.tmpSizeLimit }}
@@ -225,4 +150,106 @@ spec:
       protocol: TCP
   selector:
     app: {{ $name }}
+{{- end -}}
+
+{{/*
+common.watcherContainer — the watcher's container spec, shared by the
+StatefulSet (common.watcher) and the CronJob (common.cronwatcher) so the two
+modes cannot drift.
+
+Arg dict: `root`, `unit`, `githubAuth`, `existingSecret`, `runOnce` (bool).
+  runOnce=true  → renders RUN_ONCE=true and omits the liveness/readiness
+                  probes (a Job pod exits instead of serving).
+  runOnce=false → the long-running StatefulSet shape, probes included.
+*/}}
+{{- define "common.watcherContainer" -}}
+{{- $root := .root -}}
+{{- $unit := .unit -}}
+{{- $githubAuth := .githubAuth -}}
+{{- $existingSecret := .existingSecret -}}
+{{- $ku := $unit.kafkaUser | default dict -}}
+- name: service
+  image: {{ include "common.image" (dict "root" $root "unit" $unit) | quote }}
+  imagePullPolicy: {{ $root.Values.image.pullPolicy | default "IfNotPresent" }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+    seccompProfile:
+      type: RuntimeDefault
+  args:
+    - -v={{ $unit.logLevel | default "2" }}
+  env:
+    {{- range $k, $v := $unit.env }}
+    - name: {{ $k }}
+      value: {{ $v | quote }}
+    {{- end }}
+    {{- if $githubAuth }}
+    # GitHub App private key from an EXISTING secret (by name). The chart
+    # never creates this secret — provision it out of band. Skipped when
+    # githubAuth=false (non-GitHub watcher, e.g. go-version).
+    - name: PEM_KEY
+      valueFrom:
+        secretKeyRef:
+          name: {{ $existingSecret }}
+          key: PEM_KEY
+    {{- end }}
+    {{- range $k, $v := $unit.secretEnv }}
+    # secretEnv: map of env var name -> key in the existing Secret,
+    # mounted as a secretKeyRef env var (e.g. WEBHOOK_SECRET).
+    - name: {{ $k }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ $existingSecret }}
+          key: {{ $v }}
+    {{- end }}
+    {{- if .runOnce }}
+    # One poll cycle, then exit — the shape a Kubernetes Job needs. Rendered
+    # AFTER unit.env so the chart's value wins if a unit also sets RUN_ONCE.
+    - name: RUN_ONCE
+      value: "true"
+    {{- end }}
+  ports:
+    - containerPort: 9090
+      name: http
+  {{- if not .runOnce }}
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 9090
+      scheme: HTTP
+    initialDelaySeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 5
+    successThreshold: 1
+  readinessProbe:
+    httpGet:
+      path: /readiness
+      port: 9090
+      scheme: HTTP
+    initialDelaySeconds: 5
+    timeoutSeconds: 5
+  {{- end }}
+  resources:
+    {{- with $unit.resources }}
+    {{- toYaml . | nindent 4 }}
+    {{- else }}
+    requests:
+      cpu: 20m
+      memory: 20Mi
+    limits:
+      cpu: 200m
+      memory: 100Mi
+    {{- end }}
+  volumeMounts:
+    - name: datadir
+      mountPath: /data
+    - name: tmp
+      mountPath: /tmp
+    {{- if $ku.enabled }}
+    {{- include "common.kafkaCertVolumeMounts" . | nindent 4 }}
+    {{- end }}
 {{- end -}}
