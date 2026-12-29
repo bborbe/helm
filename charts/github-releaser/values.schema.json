@@ -47,6 +47,13 @@
           "description": "Name of an existing Secret holding key PEM_KEY. Required — the chart never creates it."
         },
         "logLevel": { "type": "string" },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "requests": { "type": "object" },
+            "limits": { "type": "object" }
+          }
+        },
         "schedule": {
           "type": "string",
           "description": "Run-once CronJob mode: a CronJob schedule (e.g. every 10 minutes). When set, the chart renders common.cronwatcher instead of a StatefulSet, and the image exits after one cycle (RUN_ONCE). Unset = always-on StatefulSet."
